@@ -1,0 +1,127 @@
+/friends-app
+  |– server.js
+  |– routes/
+      auth.js
+      friends.js
+  |– middleware/
+      authenticateToken.js
+  |– data/
+      users.js
+      friends.js
+  |– package.json
+  |– .env
+
+require('dotenv').config();
+const express = require('express');
+const authRoutes = require('./routes/auth');
+const friendsRoutes = require('./routes/friends');
+const authenticateToken = require('./middleware/authenticateToken');
+
+const app = express();
+app.use(express.json());
+
+// Public routes
+app.use('/auth', authRoutes);
+
+// Protected routes
+app.use('/friends', authenticateToken, friendsRoutes);
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Server is running on port ${PORT}`));
+
+
+const jwt = require('jsonwebtoken');
+module.exports = function authenticateToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader?.split(' ')[1];
+  if (!token) return res.status(401).json({ message: 'Token required' });
+
+  jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
+    if (err) return res.status(403).json({ message: 'Invalid token' });
+    req.user = user;
+    next();
+  });
+};
+
+// In-memory storage — replace with DB for production
+module.exports = [
+  // Example user:
+  // { id: 'user1', username: 'alice', password: 'password123' }
+];
+
+
+module.exports = {
+  // userId: [ { id: "friend1", name: "Bob", contact: "..." }, ... ]
+};
+
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { v4: uuidv4 } = require('uuid');
+const users = require('../data/users');
+const router = express.Router();
+
+router.post('/register', (req, res) => {
+  const { username, password } = req.body;
+  if (users.find(u => u.username === username)) {
+    return res.status(400).json({ message: 'User already exists' });
+  }
+  const user = { id: uuidv4(), username, password };
+  users.push(user);
+  res.json({ message: 'Registered successfully' });
+});
+
+router.post('/login', (req, res) => {
+  const { username, password } = req.body;
+  const user = users.find(u => u.username === username && u.password === password);
+  if (!user) return res.status(401).json({ message: 'Invalid credentials' });
+
+  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  res.json({ token });
+});
+
+module.exports = router;
+
+
+const express = require('express');
+const { v4: uuidv4 } = require('uuid');
+const friendsData = require('../data/friends');
+const router = express.Router();
+
+// Get all friends
+router.get('/', (req, res) => {
+  const list = friendsData[req.user.userId] || [];
+  res.json(list);
+});
+
+// Add or modify a friend (upsert)
+router.post('/', (req, res) => {
+  const { name, contact, id } = req.body;
+  const userId = req.user.userId;
+  if (!friendsData[userId]) friendsData[userId] = [];
+
+  if (id) {
+    // Modify existing friend
+    const friend = friendsData[userId].find(f => f.id === id);
+    if (!friend) return res.status(404).json({ message: 'Friend not found' });
+    friend.name = name;
+    friend.contact = contact;
+    return res.json({ message: 'Friend updated', friend });
+  } else {
+    // Add new friend
+    const newFriend = { id: uuidv4(), name, contact };
+    friendsData[userId].push(newFriend);
+    return res.json({ message: 'Friend added', friend: newFriend });
+  }
+});
+
+// Delete a friend
+router.delete('/:id', (req, res) => {
+  const userId = req.user.userId;
+  const list = friendsData[userId] || [];
+  const index = list.findIndex(f => f.id === req.params.id);
+  if (index === -1) return res.status(404).json({ message: 'Friend not found' });
+  list.splice(index, 1);
+  res.json({ message: 'Friend deleted' });
+});
+
+module.exports = router;
